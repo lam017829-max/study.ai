@@ -1,0 +1,112 @@
+# app.py - Flask backend for AI Study Assistant Website
+# To run this: 
+# 1. Install dependencies: pip install flask openai PyPDF2
+# 2. Set your OpenAI API key as environment variable: export OPENAI_API_KEY='your-api-key'
+# 3. Run: python app.py
+# 4. Open http://127.0.0.1:5000/ in browser
+
+from flask import Flask, render_template, request, jsonify
+import openai
+import os
+from PyPDF2 import PdfReader
+import json
+
+app = Flask(__name__)
+app.config['UPLOADED_PATH'] = 'uploads'
+os.makedirs(app.config['UPLOADED_PATH'], exist_ok=True)
+
+openai.api_key = os.getenv('OPENAI_API_KEY')
+
+# Global variable to store the current document text
+current_text = ""
+
+def extract_text_from_file(file_path):
+    if file_path.endswith('.pdf'):
+        reader = PdfReader(file_path)
+        text = ""
+        for page in reader.pages:
+            text += page.extract_text() + "\n"
+        return text
+    elif file_path.endswith('.txt'):
+        with open(file_path, 'r') as f:
+            return f.read()
+    else:
+        return "Unsupported file type."
+
+def generate_with_ai(prompt, model="gpt-3.5-turbo"):
+    response = openai.ChatCompletion.create(
+        model=model,
+        messages=[{"role": "system", "content": "You are a helpful study assistant."},
+                  {"role": "user", "content": prompt}]
+    )
+    return response.choices[0].message['content']
+
+@app.route('/')
+def index():
+    return render_template('index.html')
+
+@app.route('/upload', methods=['POST'])
+def upload():
+    global current_text
+    if 'file' not in request.files:
+        return jsonify({'error': 'No file part'})
+    file = request.files['file']
+    if file.filename == '':
+        return jsonify({'error': 'No selected file'})
+    if file:
+        file_path = os.path.join(app.config['UPLOADED_PATH'], file.filename)
+        file.save(file_path)
+        current_text = extract_text_from_file(file_path)
+        return jsonify({'success': 'File uploaded and processed', 'preview': current_text[:500] + '...'})
+
+@app.route('/generate_flashcards', methods=['POST'])
+def generate_flashcards():
+    if not current_text:
+        return jsonify({'error': 'No document uploaded'})
+    prompt = f"Generate 10 flashcards (question and answer pairs) from the following text: {current_text[:2000]}"
+    flashcards = generate_with_ai(prompt)
+    try:
+        flashcards_list = json.loads(flashcards) if flashcards.startswith('[') else eval(flashcards)
+    except:
+        flashcards_list = [{"question": "Error", "answer": "Could not parse flashcards."}]
+    return jsonify({'flashcards': flashcards_list})
+
+@app.route('/generate_quiz', methods=['POST'])
+def generate_quiz():
+    if not current_text:
+        return jupytext({'error': 'No document uploaded'})
+    prompt = f"Generate an interactive quiz with 5 multiple-choice questions from the following text. Format as JSON list of objects with 'question', 'options' (list), 'correct' (index).: {current_text[:2000]}"
+    quiz = generate_with_ai(prompt)
+    try:
+        quiz_list = json.loads(quiz)
+    except:
+        quiz_list = [{"question": "Error", "options": ["Could not parse quiz."], "correct": 0}]
+    return jsonify({'quiz': quiz_list})
+
+@app.route('/generate_exam', methods=['POST'])
+def generate_exam():
+    if not current_text:
+        return jsonify({'error': 'No document uploaded'})
+    prompt = f"Generate a sample exam paper with 10 questions (mix of short answer and multiple choice) based on the following text: {current_text[:2000]}"
+    exam = generate_with_ai(prompt)
+    return jsonify({'exam': exam})
+
+@app.route('/generate_notes', methods=['POST'])
+def generate_notes():
+    if not current_text:
+        return jsonify({'error': 'No document uploaded'})
+    prompt = f"Summarize the following text into concise study notes: {current_text[:2000]}"
+    notes = generate_with_ai(prompt)
+    return jsonify({'notes': notes})
+
+@app.route('/ask_question', methods=['POST'])
+def ask_question():
+    if not current_text:
+        return jsonify({'error': 'No document uploaded'})
+    question = request.json.get('question')
+    prompt = f"Based on the following document, answer the question: {question}\nDocument: {current_text[:2000]}"
+    answer = generate_with_ai(prompt)
+    return jsonify({'answer': answer})
+
+if __name__ == '__main__':
+    app.run(debug=True)
